@@ -3,13 +3,14 @@
 @section('title', 'Department head dashboard · '.config('app.name'))
 
 @section('content')
-    <section class="card border-0 shadow-sm">
-        <div class="card-body p-4 p-md-5">
-            <p class="text-primary fw-semibold mb-2">Department Head</p>
-            <h1 class="h3">Welcome, {{ auth()->user()->name }}</h1>
-            <p class="text-secondary mb-0">
-                Your department dashboard is ready. Department-specific course and schedule tools will be added in later steps.
-            </p>
+    <div class="mb-4">
+        <p class="page-heading fw-semibold mb-1">Department Head</p>
+        <h1 class="h3 mb-0">Welcome, {{ auth()->user()->name }}</h1>
+    </div>
+    <section class="card border-0">
+        <div class="card-body p-4">
+            <h2 class="h5 section-title mb-3">Department Schedule</h2>
+            <p class="text-secondary mb-0">Department-specific course and schedule tools will be available here.</p>
         </div>
     </section>
 @endsection

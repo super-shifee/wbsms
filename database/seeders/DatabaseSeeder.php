@@ -19,6 +19,10 @@ class DatabaseSeeder extends Seeder
             throw new LogicException('Sample accounts may only be seeded in local or testing environments.');
         }
 
-        $this->call(SampleAccountsSeeder::class);
+        $this->call([
+            SampleAccountsSeeder::class,
+            AcademicYearSemesterSeeder::class,
+            LiveScheduleSetupSeeder::class,
+        ]);
     }
 }

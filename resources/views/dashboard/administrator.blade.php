@@ -3,13 +3,43 @@
 @section('title', 'Administrator dashboard · '.config('app.name'))
 
 @section('content')
-    <section class="card border-0 shadow-sm">
-        <div class="card-body p-4 p-md-5">
-            <p class="text-primary fw-semibold mb-2">Administrator</p>
-            <h1 class="h3">Welcome, {{ auth()->user()->name }}</h1>
-            <p class="text-secondary mb-0">
-                Your administrator dashboard is ready. Account, department, room, and reporting tools will be added in later steps.
-            </p>
+    <div class="mb-4">
+        <p class="page-heading fw-semibold mb-1">Administrator</p>
+        <h1 class="h3 mb-0">Welcome, {{ auth()->user()->name }}</h1>
+    </div>
+
+    <div class="row g-3">
+        <div class="col-md-6 col-xl-4">
+            <a class="card border-0 text-decoration-none h-100" href="{{ route('dashboard.administrator.users.index') }}">
+                <div class="card-body p-4">
+                    <span class="text-secondary">Users</span>
+                    <div class="d-flex align-items-end justify-content-between mt-2">
+                        <strong class="h2 mb-0 text-dark">{{ $userCount }}</strong>
+                        <span class="badge text-bg-success">{{ $activeUserCount }} active</span>
+                    </div>
+                </div>
+            </a>
         </div>
-    </section>
+        <div class="col-md-6 col-xl-4">
+            <a class="card border-0 text-decoration-none h-100" href="{{ route('dashboard.administrator.departments.index') }}">
+                <div class="card-body p-4">
+                    <span class="text-secondary">Departments</span>
+                    <div class="d-flex align-items-end justify-content-between mt-2">
+                        <strong class="h2 mb-0 text-dark">{{ $departmentCount }}</strong>
+                    </div>
+                </div>
+            </a>
+        </div>
+        <div class="col-md-6 col-xl-4">
+            <a class="card border-0 text-decoration-none h-100" href="{{ route('dashboard.administrator.rooms.index') }}">
+                <div class="card-body p-4">
+                    <span class="text-secondary">Rooms</span>
+                    <div class="d-flex align-items-end justify-content-between mt-2">
+                        <strong class="h2 mb-0 text-dark">{{ $roomCount }}</strong>
+                        <span class="badge text-bg-success">{{ $activeRoomCount }} active</span>
+                    </div>
+                </div>
+            </a>
+        </div>
+    </div>
 @endsection

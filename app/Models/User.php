@@ -53,6 +53,11 @@ class User extends Authenticatable
         return in_array($this->role, $roles, true);
     }
 
+    public function department()
+    {
+        return $this->belongsTo(Department::class);
+    }
+
     public function dashboardRouteName(): string
     {
         return match ($this->role) {
