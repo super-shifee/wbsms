@@ -12,11 +12,7 @@ return new class extends Migration
      */
     public function up(): void
     {
-        $nameColumnExists = DB::table('information_schema.columns')
-            ->where('table_schema', DB::getDatabaseName())
-            ->where('table_name', 'semesters')
-            ->where('column_name', 'name')
-            ->exists();
+        $nameColumnExists = Schema::hasColumn('semesters', 'name');
 
         if (! $nameColumnExists) {
             Schema::table('semesters', function (Blueprint $table) {
@@ -27,8 +23,10 @@ return new class extends Migration
         DB::table('semesters')->where('number', 1)->update(['name' => 'Semester I']);
         DB::table('semesters')->where('number', 2)->update(['name' => 'Semester II']);
 
-        DB::statement('ALTER TABLE semesters DROP CONSTRAINT chk_semesters_number');
-        DB::statement('ALTER TABLE semesters ADD CONSTRAINT chk_semesters_number CHECK (number IN (1, 2, 3))');
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement('ALTER TABLE semesters DROP CONSTRAINT chk_semesters_number');
+            DB::statement('ALTER TABLE semesters ADD CONSTRAINT chk_semesters_number CHECK (number IN (1, 2, 3))');
+        }
     }
 
     /**
@@ -36,8 +34,10 @@ return new class extends Migration
      */
     public function down(): void
     {
-        DB::statement('ALTER TABLE semesters DROP CONSTRAINT chk_semesters_number');
-        DB::statement('ALTER TABLE semesters ADD CONSTRAINT chk_semesters_number CHECK (number IN (1, 2))');
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement('ALTER TABLE semesters DROP CONSTRAINT chk_semesters_number');
+            DB::statement('ALTER TABLE semesters ADD CONSTRAINT chk_semesters_number CHECK (number IN (1, 2))');
+        }
 
         Schema::table('semesters', function (Blueprint $table) {
             $table->dropColumn('name');

@@ -43,7 +43,7 @@ class ScheduleCommunication
         $schedule->loadMissing(['course', 'section.department', 'room']);
         $sectionIds = array_values(array_unique($sectionIds ?? [$schedule->section_id]));
 
-        return $this->createAndNotify([
+        $announcement = $this->createAndNotify([
             'department_id' => $schedule->section->department_id,
             'created_by' => $author->id,
             'title' => $title,
@@ -64,5 +64,13 @@ class ScheduleCommunication
             ->where('role', User::ROLE_STUDENT)
             ->where('is_active', true)
             ->whereIn('section_id', $sectionIds));
+
+        $schedule->loadMissing(['instructor', 'invigilator']);
+        $staffMember = $schedule->type === 'exam' ? $schedule->invigilator : $schedule->instructor;
+        if ($staffMember?->is_active) {
+            $staffMember->notify(new ScheduleAnnouncementNotification($announcement));
+        }
+
+        return $announcement;
     }
 }

@@ -24,7 +24,9 @@ return new class extends Migration
             $table->unique(['department_id', 'code']);
         });
 
-        DB::statement('ALTER TABLE courses ADD CONSTRAINT chk_courses_credits CHECK (credits > 0)');
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement('ALTER TABLE courses ADD CONSTRAINT chk_courses_credits CHECK (credits > 0)');
+        }
     }
 
     /**

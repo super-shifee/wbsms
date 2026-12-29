@@ -9,14 +9,16 @@ class ScheduleConflictChecker
 {
     public function findConflicts(array $attributes, ?int $ignoreId = null): Collection
     {
-        $reservedStatuses = ['validated', 'published', 'change_requested'];
+        $reservedStatuses = ['draft', 'validated', 'published', 'change_requested'];
+        $startTime = substr((string) $attributes['start_time'], 0, 5).':00';
+        $endTime = substr((string) $attributes['end_time'], 0, 5).':00';
 
         $query = ScheduleEntry::query()
             ->where('semester_id', $attributes['semester_id'])
             ->whereIn('status', $reservedStatuses)
-            ->where(function ($query) use ($attributes): void {
-                $query->where('start_time', '<', $attributes['end_time'])
-                    ->where('end_time', '>', $attributes['start_time']);
+            ->where(function ($query) use ($startTime, $endTime): void {
+                $query->where('start_time', '<', $endTime)
+                    ->where('end_time', '>', $startTime);
             });
 
         if ($ignoreId !== null) {

@@ -62,6 +62,10 @@ class ScheduleWorkflowTest extends TestCase
             'title' => 'Workflow Systems', 'credits' => 3, 'is_active' => true,
         ]);
         $course->instructors()->sync([$lecturer->id]);
+        DB::table('course_offerings')->insert([
+            'course_id' => $course->id, 'semester_id' => $semesterId, 'year_of_study' => 2,
+            'is_active' => true, 'created_at' => now(), 'updated_at' => now(),
+        ]);
 
         return compact('departmentId', 'sectionId', 'academicYearId', 'semesterId', 'roomId', 'administrator', 'lecturer', 'student', 'course');
     }
@@ -82,12 +86,28 @@ class ScheduleWorkflowTest extends TestCase
         $this->actingAs($records['administrator'])->patch(route('dashboard.administrator.availability.approve', $availability))->assertRedirect();
         $this->assertSame('approved', $availability->refresh()->status);
 
+        $form = $this->actingAs($records['administrator'])
+            ->get(route('dashboard.administrator.schedules.create'))
+            ->assertOk()
+            ->assertSee('Workflow Systems')
+            ->assertSee('Workflow Lecturer');
+        $form->assertViewHas('courseOfferingMap', fn (array $map): bool => in_array([
+            'semester_id' => $records['semesterId'],
+            'year_of_study' => 2,
+        ], $map[$records['course']->id] ?? [], true));
+        $form->assertViewHas('lecturerCourseIds', fn (array $map): bool => in_array(
+            (string) $records['course']->id,
+            $map[$records['lecturer']->id] ?? [],
+            true,
+        ));
+        $form->assertViewHas('lecturerAvailabilityMap', fn (array $map): bool => ($map[$records['lecturer']->id][0]['weekday'] ?? null) === 1);
+
         $this->actingAs($records['administrator'])->post(route('dashboard.administrator.schedules.store'), [
             'department_id' => $records['departmentId'], 'academic_year_id' => $records['academicYearId'],
             'student_year' => 2, 'semester_id' => $records['semesterId'],
             'course_id' => $records['course']->id, 'section_id' => $records['sectionId'],
             'room_id' => $records['roomId'], 'type' => 'class', 'weekday' => 1,
-            'instructor_id' => $records['lecturer']->id, 'start_time' => '09:00', 'end_time' => '10:30',
+            'instructor_id' => $records['lecturer']->id, 'start_time' => '08:00', 'end_time' => '09:30',
         ])->assertRedirect(route('dashboard.administrator.schedules.index'));
 
         $schedule = ScheduleEntry::firstOrFail();
@@ -165,6 +185,74 @@ class ScheduleWorkflowTest extends TestCase
 
         $this->assertDatabaseMissing('schedule_entries', ['section_id' => $records['sectionId']]);
         $this->assertSame('approved', $availability->status);
+    }
+
+    public function test_manual_schedule_rejects_unavailable_lecturer_and_existing_conflicts(): void
+    {
+        $records = $this->createWorkflowRecords();
+        LecturerAvailability::create([
+            'lecturer_id' => $records['lecturer']->id,
+            'weekday' => 1,
+            'start_time' => '08:00',
+            'end_time' => '12:00',
+            'status' => 'approved',
+        ]);
+
+        $payload = [
+            'department_id' => $records['departmentId'],
+            'academic_year_id' => $records['academicYearId'],
+            'student_year' => 2,
+            'semester_id' => $records['semesterId'],
+            'course_id' => $records['course']->id,
+            'section_id' => $records['sectionId'],
+            'room_id' => $records['roomId'],
+            'type' => 'class',
+            'weekday' => 1,
+            'instructor_id' => $records['lecturer']->id,
+            'start_time' => '12:00',
+            'end_time' => '13:30',
+        ];
+
+        $this->actingAs($records['administrator'])
+            ->post(route('dashboard.administrator.schedules.store'), $payload)
+            ->assertSessionHasErrors('weekday');
+        $this->assertDatabaseCount('schedule_entries', 0);
+
+        $payload['start_time'] = '08:00';
+        $payload['end_time'] = '09:30';
+        $this->actingAs($records['administrator'])
+            ->post(route('dashboard.administrator.schedules.store'), $payload)
+            ->assertRedirect(route('dashboard.administrator.schedules.index'));
+
+        $existing = ScheduleEntry::query()->firstOrFail();
+        $this->assertSame('draft', $existing->status);
+
+        $conflictingCourse = Course::create([
+            'department_id' => $records['departmentId'],
+            'code' => 'WORK-202',
+            'title' => 'Conflicting Workflow Systems',
+            'credits' => 3,
+            'is_active' => true,
+        ]);
+        $conflictingCourse->instructors()->sync([$records['lecturer']->id]);
+        DB::table('course_offerings')->insert([
+            'course_id' => $conflictingCourse->id,
+            'semester_id' => $records['semesterId'],
+            'year_of_study' => 2,
+            'is_active' => true,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $payload['course_id'] = $conflictingCourse->id;
+        $payload['start_time'] = '09:00';
+        $payload['end_time'] = '10:30';
+        $this->actingAs($records['administrator'])
+            ->post(route('dashboard.administrator.schedules.store'), $payload)
+            ->assertSessionHasErrors('conflict');
+        $this->assertStringContainsString('Suggested match:', (string) session('errors')->first('conflict'));
+
+        $this->assertDatabaseCount('schedule_entries', 1);
     }
 
     public function test_create_schedule_dropdowns_use_academic_year_and_semester_database_records(): void

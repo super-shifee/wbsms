@@ -24,7 +24,9 @@ return new class extends Migration
             $table->unique(['department_id', 'name']);
         });
 
-        DB::statement('ALTER TABLE sections ADD CONSTRAINT chk_sections_capacity CHECK (capacity > 0 AND year_of_study > 0)');
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement('ALTER TABLE sections ADD CONSTRAINT chk_sections_capacity CHECK (capacity > 0 AND year_of_study > 0)');
+        }
     }
 
     /**

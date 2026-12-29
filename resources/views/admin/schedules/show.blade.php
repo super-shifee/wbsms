@@ -19,7 +19,7 @@
                 <div class="col-md-6"><span class="text-secondary small">Lecturer</span><div class="fw-semibold">{{ $schedule->instructor?->name ?: '—' }}</div></div>
                 <div class="col-md-6"><span class="text-secondary small">Classroom</span><div class="fw-semibold">{{ $schedule->room?->name }} (Capacity {{ $schedule->room?->capacity }})</div></div>
                 <div class="col-md-6"><span class="text-secondary small">Day / Time</span><div class="fw-semibold">{{ $schedule->weekday ? $days[$schedule->weekday] : '—' }} / {{ \Illuminate\Support\Carbon::parse($schedule->start_time)->format('H:i') }}–{{ \Illuminate\Support\Carbon::parse($schedule->end_time)->format('H:i') }}</div></div>
-                <div class="col-md-6"><span class="text-secondary small">Status</span><div><span class="badge {{ $schedule->status==='published'?'text-bg-success':($schedule->status==='in_conflict'?'text-bg-danger':'text-bg-secondary') }}">{{ ucwords(str_replace('_',' ', $schedule->status)) }}</span></div></div>
+                <div class="col-md-6"><span class="text-secondary small">Status</span><div><span class="badge {{ $schedule->status==='published'?'text-bg-success':(in_array($schedule->status,['in_conflict','cancelled'],true)?'text-bg-danger':($schedule->status==='change_requested'?'text-bg-warning text-dark':'text-bg-secondary')) }}">{{ ucwords(str_replace('_',' ', $schedule->status)) }}</span></div></div>
             </div>
         </div>
     </div>

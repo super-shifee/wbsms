@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\AcademicYear;
 use App\Models\Course;
+use App\Models\CourseOffering;
 use App\Models\Department;
 use App\Models\LecturerAvailability;
 use App\Models\Room;
@@ -14,6 +15,8 @@ use App\Models\Section;
 use App\Models\Semester;
 use App\Models\User;
 use App\ScheduleConflictChecker;
+use App\Services\ScheduleCommunication;
+use App\Services\ScheduleMatcher;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -53,25 +56,58 @@ class ScheduleController extends Controller
         return view('admin.schedules.create', $this->formData());
     }
 
-    public function store(Request $request, ScheduleConflictChecker $conflicts): RedirectResponse
+    public function store(Request $request, ScheduleConflictChecker $conflicts, ScheduleMatcher $matcher): RedirectResponse
     {
         $validated = $this->validateSchedule($request);
 
         $entry = null;
-        DB::transaction(function () use ($validated, $request, $conflicts, &$entry): void {
-            $this->validateDomainRules($validated);
+        DB::transaction(function () use ($validated, $request, $conflicts, $matcher, &$entry): void {
+            Section::query()->whereKey($validated['section_id'])->lockForUpdate()->firstOrFail();
+            $this->validateDomainRules($validated, $matcher);
             $candidate = $this->candidateAttributes($validated, $request->user()->id);
             $conflictingEntries = $conflicts->findConflicts($candidate);
 
-            $candidate['status'] = $conflictingEntries->isEmpty() ? 'draft' : 'in_conflict';
-            $entry = ScheduleEntry::create($candidate);
-            $this->recordStatusHistory($entry, null, $candidate['status'], $conflictingEntries->isEmpty() ? 'Schedule created.' : 'Schedule created with conflicts.');
-        });
+            if ($conflictingEntries->isNotEmpty()) {
+                $resources = collect([
+                    $candidate['type'] === 'class'
+                        && $conflictingEntries->contains(fn (ScheduleEntry $existing) => (int) $existing->instructor_id === (int) $candidate['instructor_id'])
+                        ? 'lecturer'
+                        : null,
+                    $candidate['type'] === 'exam'
+                        && $conflictingEntries->contains(fn (ScheduleEntry $existing) => (int) $existing->invigilator_id === (int) $candidate['invigilator_id'])
+                        ? 'invigilator'
+                        : null,
+                    $conflictingEntries->contains(fn (ScheduleEntry $existing) => (int) $existing->room_id === (int) $candidate['room_id']) ? 'room' : null,
+                    $conflictingEntries->contains(fn (ScheduleEntry $existing) => (int) $existing->section_id === (int) $candidate['section_id']) ? 'section' : null,
+                ])->filter()->values();
 
-        if ($entry->status === 'in_conflict') {
-            return redirect()->route('dashboard.administrator.schedules.index')
-                ->withErrors(['conflict' => 'The schedule was retained as an unscheduled conflict proposal and cannot be published.']);
-        }
+                $message = 'The selected time conflicts with an existing '.$resources->join(', ').' booking.';
+                if ($candidate['type'] === 'class') {
+                    $course = Course::findOrFail($candidate['course_id']);
+                    $section = Section::findOrFail($candidate['section_id']);
+                    $duration = $this->durationInMinutes($candidate['start_time'], $candidate['end_time']);
+                    $alternative = $matcher->findAlternative(
+                        $course,
+                        $section,
+                        (int) $candidate['semester_id'],
+                        (int) $candidate['weekday'],
+                        $duration,
+                    );
+                    if ($alternative) {
+                        $day = [1 => 'Monday', 2 => 'Tuesday', 3 => 'Wednesday', 4 => 'Thursday', 5 => 'Friday', 6 => 'Saturday', 7 => 'Sunday'][$alternative['weekday']];
+                        $message .= " Suggested match: {$day}, {$alternative['start_time']}–{$alternative['end_time']} with {$alternative['instructor_name']} in {$alternative['room_name']}. Review and select it to continue.";
+                    } else {
+                        $message .= ' No alternative slot with approved availability and free resources was found during 08:00–17:00.';
+                    }
+                }
+
+                throw ValidationException::withMessages(['conflict' => $message]);
+            }
+
+            $candidate['status'] = 'draft';
+            $entry = ScheduleEntry::create($candidate);
+            $this->recordStatusHistory($entry, null, $candidate['status'], 'Schedule created.');
+        });
 
         return redirect()->route('dashboard.administrator.schedules.index')
             ->with('status', 'Schedule created as draft.');
@@ -86,24 +122,44 @@ class ScheduleController extends Controller
 
     public function edit(ScheduleEntry $schedule): View
     {
-        return view('admin.schedules.edit', array_merge(['schedule' => $schedule], $this->formData()));
+        return view('admin.schedules.edit', array_merge(['schedule' => $schedule], $this->formData($schedule)));
     }
 
-    public function update(Request $request, ScheduleEntry $schedule, ScheduleConflictChecker $conflicts): RedirectResponse
-    {
+    public function update(
+        Request $request,
+        ScheduleEntry $schedule,
+        ScheduleConflictChecker $conflicts,
+        ScheduleMatcher $matcher,
+        ScheduleCommunication $communication,
+    ): RedirectResponse {
         $validated = $this->validateSchedule($request);
 
-        DB::transaction(function () use ($validated, $schedule, $conflicts): void {
-            $this->validateDomainRules($validated);
+        $fromStatus = null;
+        $newStatus = null;
+        DB::transaction(function () use ($validated, $schedule, $conflicts, $matcher, &$fromStatus, &$newStatus): void {
+            Section::query()->whereKey($validated['section_id'])->lockForUpdate()->firstOrFail();
+            $this->validateDomainRules($validated, $matcher, $schedule->id);
             $candidate = $this->candidateAttributes($validated, $schedule->created_by);
-            $candidate['status'] = $conflicts->findConflicts($candidate, $schedule->id)->isEmpty() ? 'draft' : 'in_conflict';
+            $newStatus = $conflicts->findConflicts($candidate, $schedule->id)->isEmpty() ? 'draft' : 'in_conflict';
+            $candidate['status'] = $newStatus;
             $candidate['published_by'] = null;
             $candidate['published_at'] = null;
 
             $fromStatus = $schedule->status;
             $schedule->update($candidate);
-            $this->recordStatusHistory($schedule, $fromStatus, $candidate['status'], 'Schedule edited; publication metadata cleared.');
+            $this->recordStatusHistory($schedule, $fromStatus, $newStatus, 'Schedule edited; publication metadata cleared.');
         });
+
+        if (in_array($fromStatus, ['published', 'change_requested'], true)) {
+            $schedule->loadMissing(['course', 'section', 'room']);
+            $communication->notifySchedule(
+                $schedule,
+                $request->user(),
+                'schedule_updated',
+                'Published timetable updated',
+                "The published schedule for {$schedule->course->code} ({$schedule->section->name}) was updated and returned to draft for review.",
+            );
+        }
 
         return redirect()->route('dashboard.administrator.schedules.index')
             ->withErrors($schedule->refresh()->status === 'in_conflict' ? ['conflict' => 'The edited schedule still conflicts and remains unscheduled.'] : [])
@@ -130,11 +186,35 @@ class ScheduleController extends Controller
         return back()->with('status', 'Schedule validated successfully.');
     }
 
-    public function publish(Request $request, ScheduleEntry $schedule, ScheduleConflictChecker $conflicts): RedirectResponse
-    {
+    public function publish(
+        Request $request,
+        ScheduleEntry $schedule,
+        ScheduleConflictChecker $conflicts,
+        ScheduleMatcher $matcher,
+        ScheduleCommunication $communication,
+    ): RedirectResponse {
         if ($schedule->status !== 'validated') {
             return back()->withErrors(['publish' => 'Only validated schedules can be published.']);
         }
+
+        $schedule->loadMissing(['semester', 'course', 'section']);
+        $domainData = [
+            'department_id' => $schedule->section->department_id,
+            'academic_year_id' => $schedule->semester->academic_year_id,
+            'student_year' => $schedule->section->year_of_study,
+            'semester_id' => $schedule->semester_id,
+            'course_id' => $schedule->course_id,
+            'section_id' => $schedule->section_id,
+            'room_id' => $schedule->room_id,
+            'type' => $schedule->type,
+            'weekday' => $schedule->weekday,
+            'exam_date' => $schedule->exam_date,
+            'instructor_id' => $schedule->instructor_id,
+            'invigilator_id' => $schedule->invigilator_id,
+            'start_time' => substr((string) $schedule->start_time, 0, 5),
+            'end_time' => substr((string) $schedule->end_time, 0, 5),
+        ];
+        $this->validateDomainRules($domainData, $matcher, $schedule->id);
 
         $candidate = $schedule->only(['semester_id', 'course_id', 'section_id', 'room_id', 'instructor_id', 'invigilator_id', 'type', 'weekday', 'exam_date', 'start_time', 'end_time']);
         if ($conflicts->findConflicts($candidate, $schedule->id)->isNotEmpty()) {
@@ -149,6 +229,15 @@ class ScheduleController extends Controller
             'published_at' => now(),
         ]);
         $this->recordStatusHistory($schedule, 'validated', 'published', 'Schedule published.');
+
+        $schedule->loadMissing(['course', 'section', 'room']);
+        $communication->notifySchedule(
+            $schedule,
+            $request->user(),
+            'schedule_published',
+            'New timetable published',
+            "A timetable entry for {$schedule->course->code} ({$schedule->section->name}) in {$schedule->room->name} has been published.",
+        );
 
         return back()->with('status', 'Schedule published successfully.');
     }
@@ -169,8 +258,43 @@ class ScheduleController extends Controller
         return back()->with('status', 'Schedule unpublished successfully.');
     }
 
+    public function cancel(
+        Request $request,
+        ScheduleEntry $schedule,
+        ScheduleCommunication $communication,
+    ): RedirectResponse {
+        if (! in_array($schedule->status, ['published', 'change_requested'], true)) {
+            return back()->withErrors(['cancel' => 'Only published schedules can be cancelled.']);
+        }
+
+        DB::transaction(function () use ($schedule): void {
+            $fromStatus = $schedule->status;
+            $schedule->update([
+                'status' => 'cancelled',
+                'published_by' => null,
+                'published_at' => null,
+            ]);
+            $this->recordStatusHistory($schedule, $fromStatus, 'cancelled', 'Published schedule cancelled.');
+        });
+
+        $schedule->loadMissing(['course', 'section', 'room']);
+        $communication->notifySchedule(
+            $schedule,
+            $request->user(),
+            'schedule_cancelled',
+            'Published class cancelled',
+            "The published class for {$schedule->course->code} ({$schedule->section->name}) in {$schedule->room->name} has been cancelled.",
+        );
+
+        return back()->with('status', 'Published schedule cancelled and students notified.');
+    }
+
     public function destroy(ScheduleEntry $schedule): RedirectResponse
     {
+        if ($schedule->status === 'cancelled') {
+            return back()->withErrors(['schedule' => 'Cancelled schedules are retained for history and cannot be deleted.']);
+        }
+
         if (in_array($schedule->status, ['published', 'validated', 'change_requested'], true)) {
             $fromStatus = $schedule->status;
             $schedule->update(['status' => 'archived', 'published_by' => null, 'published_at' => null]);
@@ -184,13 +308,15 @@ class ScheduleController extends Controller
         return back()->with('status', 'Draft or conflict schedule deleted successfully.');
     }
 
-    private function formData(): array
+    private function formData(?ScheduleEntry $schedule = null): array
     {
         return [
             'departments' => Department::orderBy('name')->get(),
             'academicYears' => AcademicYear::orderBy('start_date', 'desc')->get(),
             'semesters' => Semester::with('academicYear')->orderBy('start_date', 'desc')->get(),
-            'courses' => Course::where('is_active', true)->with('instructors')->orderBy('title')->get(),
+            'courses' => Course::where('is_active', true)->with(['instructors', 'offerings' => fn ($query) => $query->where('is_active', true)])->orderBy('title')->get(),
+            'courseOfferingMap' => Course::where('is_active', true)->with(['offerings' => fn ($query) => $query->where('is_active', true)])->get()
+                ->mapWithKeys(fn (Course $course) => [(string) $course->id => $course->offerings->map(fn ($offering) => ['semester_id' => (int) $offering->semester_id, 'year_of_study' => (int) $offering->year_of_study])->all()])->all(),
             'sections' => Section::where('is_active', true)->orderBy('name')->get(),
             'rooms' => Room::where('is_active', true)->orderBy('name')->get(),
             'lecturers' => User::query()
@@ -218,6 +344,23 @@ class ScheduleController extends Controller
                     'end_time' => substr((string) $entry->end_time, 0, 5),
                 ])->values()->all())
                 ->all(),
+            'scheduleOccupancyMap' => ScheduleEntry::query()
+                ->whereIn('status', ['draft', 'validated', 'published', 'change_requested'])
+                ->where('type', 'class')
+                ->whereNotNull('weekday')
+                ->get(['id', 'semester_id', 'course_id', 'section_id', 'room_id', 'instructor_id', 'weekday', 'start_time', 'end_time'])
+                ->map(fn (ScheduleEntry $entry): array => [
+                    'id' => (int) $entry->id,
+                    'semester_id' => (int) $entry->semester_id,
+                    'course_id' => (int) $entry->course_id,
+                    'section_id' => (int) $entry->section_id,
+                    'room_id' => (int) $entry->room_id,
+                    'instructor_id' => (int) $entry->instructor_id,
+                    'weekday' => (int) $entry->weekday,
+                    'start_time' => substr((string) $entry->start_time, 0, 5),
+                    'end_time' => substr((string) $entry->end_time, 0, 5),
+                ])->all(),
+            'editingScheduleId' => $schedule?->id,
         ];
     }
 
@@ -274,7 +417,7 @@ class ScheduleController extends Controller
         return $validated;
     }
 
-    private function validateDomainRules(array $validated): void
+    private function validateDomainRules(array $validated, ScheduleMatcher $matcher, ?int $ignoreScheduleId = null): void
     {
         $section = Section::findOrFail($validated['section_id']);
         $room = Room::findOrFail($validated['room_id']);
@@ -302,6 +445,24 @@ class ScheduleController extends Controller
         if (! $course->is_active) {
             throw ValidationException::withMessages(['course_id' => 'The selected course must be active.']);
         }
+        if (! CourseOffering::query()->where('course_id', $course->id)->where('semester_id', $validated['semester_id'])->where('year_of_study', $section->year_of_study)->where('is_active', true)->exists()) {
+            throw ValidationException::withMessages(['course_id' => 'The course is not offered for this semester and student year.']);
+        }
+
+        $expectedDuration = null;
+        if ($validated['type'] === 'class') {
+            $expectedDuration = max(60, min(180, (int) $course->credits * 30));
+            $requestedDuration = $this->durationInMinutes($validated['start_time'], $validated['end_time']);
+            if ($requestedDuration !== $expectedDuration) {
+                throw ValidationException::withMessages([
+                    'end_time' => "This course requires a {$expectedDuration}-minute class period based on its credits.",
+                ]);
+            }
+
+            if ($matcher->courseAlreadyScheduled($course, $section, (int) $validated['semester_id'], $ignoreScheduleId)) {
+                throw ValidationException::withMessages(['course_id' => 'This course is already scheduled for the selected section and semester.']);
+            }
+        }
 
         if ($validated['type'] === 'class') {
             $courseAssigned = DB::table('course_instructors')
@@ -313,18 +474,32 @@ class ScheduleController extends Controller
             }
 
             $lecturer = User::findOrFail($validated['instructor_id']);
-            if (! $lecturer->is_active || $lecturer->role !== User::ROLE_INSTRUCTOR) {
-                throw ValidationException::withMessages(['instructor_id' => 'Select an eligible active instructor.']);
+            if (! $lecturer->is_active || $lecturer->role !== User::ROLE_INSTRUCTOR || (int) $lecturer->department_id !== (int) $course->department_id) {
+                throw ValidationException::withMessages(['instructor_id' => 'Select an active instructor from the course department.']);
             }
 
-            $approvedAvailability = LecturerAvailability::where('lecturer_id', $validated['instructor_id'])
-                ->where('weekday', $validated['weekday'])
-                ->where('status', 'approved')
-                ->where('start_time', '<=', $validated['start_time'])
-                ->where('end_time', '>=', $validated['end_time'])
-                ->exists();
-            if (! $approvedAvailability) {
-                throw ValidationException::withMessages(['weekday' => 'The lecturer has no approved availability covering this time.']);
+            $availableLecturer = $matcher->availableLecturers(
+                $course,
+                (int) $validated['weekday'],
+                $validated['start_time'],
+                $validated['end_time'],
+            )->contains(fn (User $eligible): bool => (int) $eligible->id === (int) $lecturer->id);
+            if (! $availableLecturer) {
+                $alternative = $matcher->findAlternative(
+                    $course,
+                    $section,
+                    (int) $validated['semester_id'],
+                    (int) $validated['weekday'],
+                    (int) $expectedDuration,
+                    $ignoreScheduleId,
+                );
+                $message = 'The selected lecturer has no approved availability covering this time.';
+                if ($alternative) {
+                    $day = [1 => 'Monday', 2 => 'Tuesday', 3 => 'Wednesday', 4 => 'Thursday', 5 => 'Friday', 6 => 'Saturday', 7 => 'Sunday'][$alternative['weekday']];
+                    $message .= " Suggested match: {$day}, {$alternative['start_time']}–{$alternative['end_time']} with {$alternative['instructor_name']} in {$alternative['room_name']}. Review and select it to continue.";
+                }
+
+                throw ValidationException::withMessages(['weekday' => $message]);
             }
 
             if ($validated['weekday'] < 1 || $validated['weekday'] > 7) {
@@ -388,6 +563,11 @@ class ScheduleController extends Controller
             'published_by' => null,
             'published_at' => null,
         ];
+    }
+
+    private function durationInMinutes(string $start, string $end): int
+    {
+        return (int) ((strtotime($end) - strtotime($start)) / 60);
     }
 
     private function recordStatusHistory(ScheduleEntry $entry, ?string $fromStatus, string $toStatus, string $note): void

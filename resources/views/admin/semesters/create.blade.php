@@ -1,0 +1,3 @@
+@extends('layouts.app')
+@section('title', 'Create Semester - '.config('app.name'))
+@section('content')<h1 class="h3 mb-3">Create Semester</h1>@include('admin.partials.errors')<div class="card border-0 shadow-sm"><div class="card-body p-4"><form method="POST" action="{{ route('dashboard.administrator.semesters.store') }}">@csrf @include('admin.semesters.form')<div class="d-flex gap-2 mt-4"><button class="btn btn-primary">Create semester</button><a class="btn btn-outline-secondary" href="{{ route('dashboard.administrator.semesters.index') }}">Cancel</a></div></form></div></div>@endsection

@@ -78,6 +78,10 @@ class NotificationWorkflowTest extends TestCase
             'is_active' => true,
         ]);
         $course->instructors()->sync([$lecturer->id]);
+        DB::table('course_offerings')->insert([
+            'course_id' => $course->id, 'semester_id' => $semesterId, 'year_of_study' => 2,
+            'is_active' => true, 'created_at' => now(), 'updated_at' => now(),
+        ]);
 
         return compact(
             'administrator',

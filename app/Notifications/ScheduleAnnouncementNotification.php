@@ -3,6 +3,7 @@
 namespace App\Notifications;
 
 use App\Models\Announcement;
+use App\Models\User;
 use Illuminate\Bus\Queueable;
 use Illuminate\Notifications\Notification;
 
@@ -45,9 +46,11 @@ class ScheduleAnnouncementNotification extends Notification
             ][$schedule->weekday] ?? null) : null,
             'start_time' => $schedule ? substr((string) $schedule->start_time, 0, 5) : null,
             'end_time' => $schedule ? substr((string) $schedule->end_time, 0, 5) : null,
-            'url' => route(
-                $schedule ? 'dashboard.student.schedule.index' : 'dashboard.student.notifications.index',
-            ),
+            'url' => route(match ($notifiable->role ?? null) {
+                User::ROLE_INSTRUCTOR => 'dashboard.instructor',
+                User::ROLE_DEPARTMENT_HEAD => 'dashboard.department-head',
+                default => $schedule ? 'dashboard.student.schedule.index' : 'dashboard.student.notifications.index',
+            }),
         ];
     }
 }

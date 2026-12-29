@@ -26,11 +26,13 @@ return new class extends Migration
             $table->index(['section_id', 'role']);
         });
 
-        DB::statement("ALTER TABLE users ADD CONSTRAINT chk_users_role_department CHECK (
-            (role IN ('department_head', 'instructor') AND department_id IS NOT NULL AND section_id IS NULL)
-            OR (role = 'administrator' AND department_id IS NULL AND section_id IS NULL)
-            OR (role = 'student' AND department_id IS NULL AND section_id IS NOT NULL)
-        )");
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement("ALTER TABLE users ADD CONSTRAINT chk_users_role_department CHECK (
+                (role IN ('department_head', 'instructor') AND department_id IS NOT NULL AND section_id IS NULL)
+                OR (role = 'administrator' AND department_id IS NULL AND section_id IS NULL)
+                OR (role = 'student' AND department_id IS NULL AND section_id IS NOT NULL)
+            )");
+        }
 
         Schema::create('password_reset_tokens', function (Blueprint $table) {
             $table->string('email')->primary();

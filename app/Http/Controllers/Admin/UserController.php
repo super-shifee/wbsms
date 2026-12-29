@@ -48,7 +48,7 @@ class UserController extends Controller
     {
         return view('admin.users.create', [
             'departments' => Department::orderBy('name')->get(),
-            'sections' => DB::table('sections')->orderBy('name')->get(),
+            'sections' => DB::table('sections')->where('is_active', true)->orderBy('department_id')->orderBy('year_of_study')->orderBy('name')->get(),
         ]);
     }
 
@@ -77,7 +77,9 @@ class UserController extends Controller
         return view('admin.users.edit', [
             'user' => $user,
             'departments' => Department::orderBy('name')->get(),
-            'sections' => DB::table('sections')->orderBy('name')->get(),
+            'sections' => DB::table('sections')->where(function ($query) use ($user): void {
+                $query->where('is_active', true)->orWhere('id', $user->section_id);
+            })->orderBy('department_id')->orderBy('year_of_study')->orderBy('name')->get(),
         ]);
     }
 
@@ -142,7 +144,7 @@ class UserController extends Controller
             'email' => ['nullable', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user)],
             'role' => ['required', Rule::in(User::ROLES)],
             'department_id' => ['nullable', 'integer', 'exists:departments,id', Rule::requiredIf(fn () => in_array($request->input('role'), [User::ROLE_DEPARTMENT_HEAD, User::ROLE_INSTRUCTOR], true))],
-            'section_id' => ['nullable', 'integer', 'exists:sections,id', Rule::requiredIf($request->input('role') === User::ROLE_STUDENT)],
+            'section_id' => ['nullable', 'integer', Rule::exists('sections', 'id')->where('is_active', true), Rule::requiredIf($request->input('role') === User::ROLE_STUDENT)],
             'is_active' => ['required', 'boolean'],
         ];
 

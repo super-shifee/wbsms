@@ -7,7 +7,9 @@ return new class extends Migration
 {
     public function up(): void
     {
-        DB::statement("ALTER TABLE schedule_entries MODIFY COLUMN status ENUM('draft', 'in_conflict', 'validated', 'published', 'change_requested', 'archived', 'cancelled') NOT NULL DEFAULT 'draft'");
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement("ALTER TABLE schedule_entries MODIFY COLUMN status ENUM('draft', 'in_conflict', 'validated', 'published', 'change_requested', 'archived', 'cancelled') NOT NULL DEFAULT 'draft'");
+        }
     }
 
     public function down(): void
@@ -16,6 +18,8 @@ return new class extends Migration
             ->where('status', 'cancelled')
             ->update(['status' => 'archived']);
 
-        DB::statement("ALTER TABLE schedule_entries MODIFY COLUMN status ENUM('draft', 'in_conflict', 'validated', 'published', 'change_requested', 'archived') NOT NULL DEFAULT 'draft'");
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement("ALTER TABLE schedule_entries MODIFY COLUMN status ENUM('draft', 'in_conflict', 'validated', 'published', 'change_requested', 'archived') NOT NULL DEFAULT 'draft'");
+        }
     }
 };

@@ -23,14 +23,18 @@ return new class extends Migration
             $table->foreignId('created_by')->constrained('users')->restrictOnDelete();
             $table->foreignId('published_by')->nullable()->constrained('users')->restrictOnDelete();
             $table->enum('type', ['class', 'exam']);
-            $table->enum('status', [
-                'draft',
-                'in_conflict',
-                'validated',
-                'published',
-                'change_requested',
-                'archived',
-            ])->default('draft');
+            if (DB::getDriverName() === 'sqlite') {
+                $table->string('status')->default('draft');
+            } else {
+                $table->enum('status', [
+                    'draft',
+                    'in_conflict',
+                    'validated',
+                    'published',
+                    'change_requested',
+                    'archived',
+                ])->default('draft');
+            }
             $table->unsignedTinyInteger('weekday')->nullable();
             $table->date('exam_date')->nullable();
             $table->time('start_time');
@@ -53,12 +57,14 @@ return new class extends Migration
             $table->index(['section_id', 'semester_id'], 'sched_section_sem_idx');
         });
 
-        DB::statement("ALTER TABLE schedule_entries
-            ADD CONSTRAINT chk_schedule_entry_time CHECK (start_time < end_time),
-            ADD CONSTRAINT chk_schedule_entry_type_fields CHECK (
-                (type = 'class' AND weekday BETWEEN 1 AND 7 AND exam_date IS NULL AND instructor_id IS NOT NULL AND invigilator_id IS NULL)
-                OR (type = 'exam' AND weekday IS NULL AND exam_date IS NOT NULL AND instructor_id IS NULL AND invigilator_id IS NOT NULL)
-            )");
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement("ALTER TABLE schedule_entries
+                ADD CONSTRAINT chk_schedule_entry_time CHECK (start_time < end_time),
+                ADD CONSTRAINT chk_schedule_entry_type_fields CHECK (
+                    (type = 'class' AND weekday BETWEEN 1 AND 7 AND exam_date IS NULL AND instructor_id IS NOT NULL AND invigilator_id IS NULL)
+                    OR (type = 'exam' AND weekday IS NULL AND exam_date IS NOT NULL AND instructor_id IS NULL AND invigilator_id IS NOT NULL)
+                )");
+        }
     }
 
     /**

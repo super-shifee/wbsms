@@ -16,7 +16,7 @@ class AvailabilityController extends Controller
         $availability = LecturerAvailability::query()
             ->with(['lecturer', 'reviewer'])
             ->when($request->string('status')->toString(), fn ($query, $status) => $query->where('status', $status))
-            ->orderByRaw('FIELD(status, "pending", "approved", "rejected")')
+            ->orderByRaw("CASE status WHEN 'pending' THEN 0 WHEN 'approved' THEN 1 WHEN 'rejected' THEN 2 ELSE 3 END")
             ->orderBy('weekday')
             ->orderBy('start_time')
             ->paginate(20)

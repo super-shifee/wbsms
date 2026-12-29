@@ -3,15 +3,13 @@
 namespace App;
 
 use App\Models\Course;
-use App\Models\LecturerAvailability;
-use App\Models\Room;
-use App\Models\ScheduleEntry;
 use App\Models\Section;
-use App\Models\User;
-use Illuminate\Support\Facades\DB;
+use App\Services\ScheduleMatcher;
 
 class AutomaticScheduleGenerator
 {
+    public function __construct(private readonly ScheduleMatcher $matcher) {}
+
     public function generate(array $config): array
     {
         $scheduled = [];
@@ -28,14 +26,14 @@ class AutomaticScheduleGenerator
 
         $courses = Course::query()
             ->where('department_id', $config['department_id'])
+            ->whereHas('offerings', fn ($offering) => $offering
+                ->where('semester_id', $config['semester_id'])
+                ->when(! empty($config['student_years']), fn ($query) => $query->whereIn('year_of_study', $config['student_years']))
+                ->where('is_active', true))
+            ->when(! empty($config['course_ids']), fn ($query) => $query->whereIn('id', $config['course_ids']))
             ->where('is_active', true)
+            ->with(['offerings' => fn ($query) => $query->where('semester_id', $config['semester_id'])->where('is_active', true)])
             ->orderBy('title')
-            ->get();
-
-        $rooms = Room::query()
-            ->where('is_active', true)
-            ->orderBy('capacity')
-            ->orderBy('name')
             ->get();
 
         $preferredDays = ! empty($config['preferred_weekdays'])
@@ -45,39 +43,27 @@ class AutomaticScheduleGenerator
         $rangeStart = $config['start_time'] ?: '08:00';
         $rangeEnd = $config['end_time'] ?: '17:00';
 
-        $reserved = ScheduleEntry::query()
-            ->where('semester_id', $config['semester_id'])
-            ->whereIn('status', ['draft', 'validated', 'published', 'change_requested'])
-            ->whereNull('deleted_at')
-            ->get();
-
         $previewOccupancy = [];
 
         foreach ($sections as $section) {
-            foreach ($courses as $course) {
-                $instructorIds = DB::table('course_instructors')
-                    ->where('course_id', $course->id)
-                    ->pluck('instructor_id')
-                    ->all();
+            $sectionCourses = $courses->filter(fn (Course $course): bool => $course->offerings->contains(
+                fn ($offering): bool => (int) $offering->year_of_study === (int) $section->year_of_study,
+            ));
 
-                $lecturers = User::query()
-                    ->whereIn('id', $instructorIds)
-                    ->where('role', User::ROLE_INSTRUCTOR)
-                    ->where('is_active', true)
-                    ->orderBy('name')
-                    ->get();
-
-                if ($lecturers->isEmpty()) {
+            foreach ($sectionCourses as $course) {
+                if ($this->matcher->courseAlreadyScheduled($course, $section, (int) $config['semester_id'])) {
                     $unscheduled[] = $this->unscheduled(
                         $section,
                         $course,
-                        'No eligible active lecturer is assigned to this course.',
+                        'This course is already scheduled for this section and semester.',
                     );
 
                     continue;
                 }
 
-                $eligibleRooms = $rooms->filter(fn (Room $room) => $room->capacity >= $section->capacity)->values();
+                $eligibleRooms = $this->matcher->suitableRooms($section)
+                    ->when(! empty($config['room_id']), fn ($rooms) => $rooms->where('id', (int) $config['room_id'])->values());
+
                 if ($eligibleRooms->isEmpty()) {
                     $unscheduled[] = $this->unscheduled(
                         $section,
@@ -88,29 +74,32 @@ class AutomaticScheduleGenerator
                     continue;
                 }
 
+                $assignedLecturers = $this->matcher->assignedActiveLecturers($course)
+                    ->when(! empty($config['instructor_id']), fn ($lecturers) => $lecturers->where('id', (int) $config['instructor_id'])->values());
+                if ($assignedLecturers->isEmpty()) {
+                    $unscheduled[] = $this->unscheduled(
+                        $section,
+                        $course,
+                        'No eligible active lecturer is assigned to this course.',
+                    );
+
+                    continue;
+                }
+
                 $durationMinutes = max(60, min(180, (int) $course->credits * 30));
                 $assigned = false;
-
+                $lecturerAvailable = false;
                 foreach ($preferredDays as $weekday) {
                     foreach ($this->timeSlots($rangeStart, $rangeEnd, $durationMinutes) as [$start, $end]) {
+                        $lecturers = $this->matcher->availableLecturers($course, (int) $weekday, $start, $end)
+                            ->when(! empty($config['instructor_id']), fn ($items) => $items->where('id', (int) $config['instructor_id'])->values());
+                        if ($lecturers->isEmpty()) {
+                            continue;
+                        }
+                        $lecturerAvailable = true;
+
                         foreach ($lecturers as $lecturer) {
-                            $availability = LecturerAvailability::query()
-                                ->where('lecturer_id', $lecturer->id)
-                                ->where('weekday', $weekday)
-                                ->where('status', 'approved')
-                                ->where('start_time', '<=', $start)
-                                ->where('end_time', '>=', $end)
-                                ->exists();
-
-                            if (! $availability) {
-                                continue;
-                            }
-
                             foreach ($eligibleRooms as $room) {
-                                if ($this->hasConflict($reserved, $previewOccupancy, $weekday, $start, $end, $lecturer->id, $room->id, $section->id)) {
-                                    continue;
-                                }
-
                                 $candidate = [
                                     'semester_id' => $config['semester_id'],
                                     'course_id' => $course->id,
@@ -131,6 +120,10 @@ class AutomaticScheduleGenerator
                                     'lecturer_name' => $lecturer->name,
                                     'room_name' => $room->name,
                                 ];
+
+                                if (! $this->matcher->isConflictFree($candidate) || $this->hasPreviewConflict($previewOccupancy, $candidate)) {
+                                    continue;
+                                }
 
                                 $scheduled[] = $candidate;
                                 $previewOccupancy[] = $candidate;
@@ -155,7 +148,9 @@ class AutomaticScheduleGenerator
                     $unscheduled[] = $this->unscheduled(
                         $section,
                         $course,
-                        'No conflict-free lecturer, classroom, and approved time slot is available.',
+                        $lecturerAvailable
+                            ? 'Approved lecturers are available, but no conflict-free lecturer, room, and section slot was found.'
+                            : 'No assigned active lecturer has approved availability during the requested teaching hours.',
                     );
                 }
             }
@@ -164,7 +159,7 @@ class AutomaticScheduleGenerator
         return [
             'scheduled' => $scheduled,
             'unscheduled' => $unscheduled,
-            'total_courses' => count($sections) * $courses->count(),
+            'total_courses' => count($scheduled) + count($unscheduled),
             'detected_conflicts' => count($unscheduled),
         ];
     }
@@ -198,28 +193,18 @@ class AutomaticScheduleGenerator
         return $slots;
     }
 
-    private function hasConflict($reserved, array $previewOccupancy, int $weekday, string $start, string $end, int $lecturerId, int $roomId, int $sectionId): bool
+    private function hasPreviewConflict(array $previewOccupancy, array $candidate): bool
     {
-        foreach ($reserved as $entry) {
-            if ((int) $entry->weekday !== $weekday) {
-                continue;
-            }
-            if ($start >= (string) $entry->end_time || $end <= (string) $entry->start_time) {
-                continue;
-            }
-            if ((int) $entry->instructor_id === $lecturerId || (int) $entry->room_id === $roomId || (int) $entry->section_id === $sectionId) {
-                return true;
-            }
-        }
-
         foreach ($previewOccupancy as $entry) {
-            if ((int) $entry['weekday'] !== $weekday) {
+            if ((int) $entry['weekday'] !== (int) $candidate['weekday']) {
                 continue;
             }
-            if ($start >= $entry['end_time'] || $end <= $entry['start_time']) {
+            if ($candidate['start_time'] >= $entry['end_time'] || $candidate['end_time'] <= $entry['start_time']) {
                 continue;
             }
-            if ((int) $entry['instructor_id'] === $lecturerId || (int) $entry['room_id'] === $roomId || (int) $entry['section_id'] === $sectionId) {
+            if ((int) $entry['instructor_id'] === (int) $candidate['instructor_id']
+                || (int) $entry['room_id'] === (int) $candidate['room_id']
+                || (int) $entry['section_id'] === (int) $candidate['section_id']) {
                 return true;
             }
         }

@@ -27,18 +27,20 @@ return new class extends Migration
             $table->unique(['academic_year_id', 'number']);
         });
 
-        DB::statement('ALTER TABLE semesters
-            ADD CONSTRAINT chk_semesters_number CHECK (number IN (1, 2)),
-            ADD CONSTRAINT chk_semesters_dates CHECK (start_date < end_date),
-            ADD CONSTRAINT chk_semesters_class_period CHECK (
-                start_date <= class_start_date AND class_start_date <= class_end_date AND class_end_date <= end_date
-            ),
-            ADD CONSTRAINT chk_semesters_exam_period CHECK (
-                start_date <= exam_period_start_date AND exam_period_start_date <= exam_period_end_date AND exam_period_end_date <= end_date
-            ),
-            ADD CONSTRAINT chk_semesters_periods_do_not_overlap CHECK (
-                class_end_date < exam_period_start_date OR exam_period_end_date < class_start_date
-            )');
+        if (DB::getDriverName() === 'mysql') {
+            DB::statement('ALTER TABLE semesters
+                ADD CONSTRAINT chk_semesters_number CHECK (number IN (1, 2)),
+                ADD CONSTRAINT chk_semesters_dates CHECK (start_date < end_date),
+                ADD CONSTRAINT chk_semesters_class_period CHECK (
+                    start_date <= class_start_date AND class_start_date <= class_end_date AND class_end_date <= end_date
+                ),
+                ADD CONSTRAINT chk_semesters_exam_period CHECK (
+                    start_date <= exam_period_start_date AND exam_period_start_date <= exam_period_end_date AND exam_period_end_date <= end_date
+                ),
+                ADD CONSTRAINT chk_semesters_periods_do_not_overlap CHECK (
+                    class_end_date < exam_period_start_date OR exam_period_end_date < class_start_date
+                )');
+        }
     }
 
     /**

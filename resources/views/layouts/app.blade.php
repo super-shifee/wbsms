@@ -158,7 +158,10 @@
                         @if(auth()->user()->role === \App\Models\User::ROLE_ADMINISTRATOR)
                             <a class="nav-link {{ request()->routeIs('dashboard.administrator') ? 'active' : '' }}" href="{{ route('dashboard.administrator') }}">Dashboard</a>
                             <a class="nav-link {{ request()->routeIs('dashboard.administrator.users.*') ? 'active' : '' }}" href="{{ route('dashboard.administrator.users.index') }}">Users</a>
+                            <a class="nav-link {{ request()->routeIs('dashboard.administrator.academic-years.*') ? 'active' : '' }}" href="{{ route('dashboard.administrator.academic-years.index') }}">Academic Years</a>
+                            <a class="nav-link {{ request()->routeIs('dashboard.administrator.semesters.*') ? 'active' : '' }}" href="{{ route('dashboard.administrator.semesters.index') }}">Semesters</a>
                             <a class="nav-link {{ request()->routeIs('dashboard.administrator.departments.*') ? 'active' : '' }}" href="{{ route('dashboard.administrator.departments.index') }}">Departments</a>
+                            <a class="nav-link {{ request()->routeIs('dashboard.administrator.sections.*') ? 'active' : '' }}" href="{{ route('dashboard.administrator.sections.index') }}">Sections</a>
                             <a class="nav-link {{ request()->routeIs('dashboard.administrator.rooms.*') ? 'active' : '' }}" href="{{ route('dashboard.administrator.rooms.index') }}">Rooms</a>
                             <a class="nav-link {{ request()->routeIs('dashboard.administrator.courses.*') ? 'active' : '' }}" href="{{ route('dashboard.administrator.courses.index') }}">Courses</a>
                             <a class="nav-link {{ request()->routeIs('dashboard.administrator.availability.*') ? 'active' : '' }}" href="{{ route('dashboard.administrator.availability.index') }}">Lecturer Availability</a>
@@ -166,6 +169,7 @@
                             <a class="nav-link {{ request()->routeIs('dashboard.administrator.schedule-generation.*') ? 'active' : '' }}" href="{{ route('dashboard.administrator.schedule-generation.create') }}">Generate Schedule</a>
                             <a class="nav-link {{ request()->routeIs('dashboard.administrator.schedules.*') && !request()->routeIs('dashboard.administrator.schedules.create') ? 'active' : '' }}" href="{{ route('dashboard.administrator.schedules.index') }}">Manage Schedules</a>
                             <a class="nav-link {{ request()->routeIs('dashboard.administrator.change-requests.*') ? 'active' : '' }}" href="{{ route('dashboard.administrator.change-requests.index') }}">Change Requests</a>
+                            <a class="nav-link {{ request()->routeIs('dashboard.administrator.announcements.*') ? 'active' : '' }}" href="{{ route('dashboard.administrator.announcements.index') }}">Announcements</a>
                             <a class="nav-link {{ request()->routeIs('dashboard.administrator.reports.*') ? 'active' : '' }}" href="{{ route('dashboard.administrator.reports.index') }}">Reports</a>
                         @elseif(auth()->user()->role === \App\Models\User::ROLE_DEPARTMENT_HEAD)
                             <a class="nav-link {{ request()->routeIs('dashboard.department-head') ? 'active' : '' }}" href="{{ route('dashboard.department-head') }}">Dashboard</a>
@@ -175,8 +179,15 @@
                             <a class="nav-link {{ request()->routeIs('dashboard.instructor.availability.*') ? 'active' : '' }}" href="{{ route('dashboard.instructor.availability.index') }}">Availability</a>
                             <a class="nav-link {{ request()->routeIs('dashboard.instructor.change-requests.*') ? 'active' : '' }}" href="{{ route('dashboard.instructor.change-requests.index') }}">Change Requests</a>
                         @elseif(auth()->user()->role === \App\Models\User::ROLE_STUDENT)
+                            @php($studentUnreadCount = auth()->user()->unreadNotifications()->count())
                             <a class="nav-link {{ request()->routeIs('dashboard.student') ? 'active' : '' }}" href="{{ route('dashboard.student') }}">Dashboard</a>
                             <a class="nav-link {{ request()->routeIs('dashboard.student.schedule.*') ? 'active' : '' }}" href="{{ route('dashboard.student.schedule.index') }}">My Schedule</a>
+                            <a class="nav-link {{ request()->routeIs('dashboard.student.notifications.*') ? 'active' : '' }}" href="{{ route('dashboard.student.notifications.index') }}">
+                                Notifications
+                                @if($studentUnreadCount > 0)
+                                    <span class="badge text-bg-light ms-1">{{ $studentUnreadCount }}</span>
+                                @endif
+                            </a>
                             <a class="nav-link {{ request()->routeIs('dashboard.student.announcements.*') ? 'active' : '' }}" href="{{ route('dashboard.student.announcements.index') }}">Announcements</a>
                         @endif
                     </div>
